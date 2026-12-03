@@ -55,7 +55,7 @@ if ( !defined( '\IPS\SUITE_UNIQUE_KEY' ) )
 class Client
 {
 	public const PLATFORM = 'invision';
-	public const PLUGIN_VERSION = '1.4.4';
+	public const PLUGIN_VERSION = '1.4.5';
 	public const CONTROL_PLANE_BASE_URL = 'https://api.ffapi.net';
 	/** Minimum seconds between full hourly sync runs (task + HTTP traffic share this gate). */
 	protected const HOURLY_SYNC_MIN_INTERVAL = 540;
@@ -787,7 +787,7 @@ class Client
 			return NULL;
 		}
 
-		$timeout = max( 1, (int) Settings::i()->ff_timeout );
+		$timeout = max( 1, min( 30, (int) ( Settings::i()->ff_timeout ?? 5 ) ) );
 		$result = static::tryBootstrapAcrossBases( static::bootstrapBasesOrdered(), $timeout );
 
 		if ( $result )
@@ -832,9 +832,15 @@ class Client
 				? ( trim( (string) Settings::i()->ff_site_id ) ?: NULL )
 				: NULL,
 		];
+		$deadline = hrtime( TRUE ) + $timeout * 2 * 1000000000;
 		foreach ( $bases as $base )
 		{
-			$raw = static::rawRequest( 'POST', (string) $base, '/v1/site/bootstrap', $payload, $timeout );
+			$remaining = (int) floor( ( $deadline - hrtime( TRUE ) ) / 1000000000 );
+			if ( $remaining < 1 )
+			{
+				break;
+			}
+			$raw = static::rawRequest( 'POST', (string) $base, '/v1/site/bootstrap', $payload, min( $timeout, $remaining ) );
 			$status = (int) ( $raw['status'] ?? 0 );
 			$data = is_array( $raw['data'] ?? NULL ) ? $raw['data'] : NULL;
 			if ( $status >= 200 && $status < 300 && is_array( $data ) && !empty( $data['api_key'] ) )

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.5 - Unreleased
+
+- Bound site setup failover while preserving the five-second default and existing administrator override.
+
 ## 1.4.4 - 2026-11-25
 
 - Report the visitor IP automatically behind reverse proxies that forward it.
