@@ -80,6 +80,11 @@
         "report": "none"
     },
     {
+        "key": "ff_admin_status",
+        "default": "{}",
+        "report": "none"
+    },
+    {
         "key": "ff_registration_email",
         "default": "",
         "report": "none"

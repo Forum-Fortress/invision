@@ -55,7 +55,7 @@ if ( !defined( '\IPS\SUITE_UNIQUE_KEY' ) )
 class Client
 {
 	public const PLATFORM = 'invision';
-	public const PLUGIN_VERSION = '1.4.5';
+	public const PLUGIN_VERSION = '1.4.6';
 	public const CONTROL_PLANE_BASE_URL = 'https://api.ffapi.net';
 	/** Minimum seconds between full hourly sync runs (task + HTTP traffic share this gate). */
 	protected const HOURLY_SYNC_MIN_INTERVAL = 540;
@@ -1697,7 +1697,7 @@ class Client
 		static::deleteOwnedMemberValidationRows( (int) $member->member_id );
 	}
 
-	public static function hourlySync(): bool
+	public static function hourlySync(bool $recordAdmin = TRUE): bool
 	{
 		if ( !static::isEnabled() )
 		{
@@ -1734,10 +1734,9 @@ class Client
 
 		try
 		{
-			if ( static::shouldRunDailyTask( 'plugin_release_last_at' ) )
+			if ( $recordAdmin && static::adminStatus()->releaseDue() )
 			{
-				static::pluginRelease();
-				static::markDailyTaskRun( 'plugin_release_last_at' );
+				static::adminStatus()->recordRelease( static::pluginRelease() );
 			}
 		}
 		catch ( Throwable $e )
@@ -1773,7 +1772,7 @@ class Client
 
 		try
 		{
-			static::refreshPlanCacheIfStale( TRUE );
+			static::refreshPlanCacheIfStale( TRUE, $recordAdmin );
 		}
 		catch ( Throwable $e )
 		{
@@ -1808,7 +1807,7 @@ class Client
 			static::saveEndpointState( $state );
 		}
 		static::ensureIdentity();
-		static::hourlySync();
+		static::hourlySync( FALSE );
 		static::runModerationSyncCycle( FALSE );
 	}
 
@@ -2155,6 +2154,27 @@ class Client
 		return static::requestFromControlPlane( 'GET', '/v1/capabilities', [], $timeoutOverride ?? self::CONNECTION_TEST_TIMEOUT_SECONDS );
 	}
 
+    public static function rebootstrapForRegistration(): bool
+    {
+        if (!static::isEnabled() || static::apiKey() === '') return FALSE;
+        $result = static::tryBootstrapAcrossBases(static::bootstrapBasesOrdered(), self::CONNECTION_TEST_TIMEOUT_SECONDS);
+        if (!$result || empty($result['data']['api_key'])) return FALSE;
+        static::persistIdentity($result['data'], $result['base']);
+        return TRUE;
+    }
+
+    public static function adminStatus(): \ForumFortressAdminStatus
+    {
+        require_once __DIR__ . '/ForumFortressAdminStatus.php';
+        $site = trim((string) Settings::i()->ff_site_id);
+        $key = static::apiKey();
+        return new \ForumFortressAdminStatus(
+            static function () { return json_decode((string) (Settings::i()->ff_admin_status ?? ''), TRUE); },
+            static function ($state) { Settings::i()->changeValues(['ff_admin_status' => json_encode($state)]); },
+            hash('sha256', implode("\n", [static::forumDomain(), $site, $key])), static::isEnabled() && $site !== '' && $key !== '', self::PLATFORM, self::PLUGIN_VERSION
+        );
+    }
+
 	public static function siteStatus( ?int $timeoutOverride = null ): ?array
 	{
 		if ( !static::isEnabled() )
@@ -2175,7 +2195,7 @@ class Client
 		if ( is_array( $response ) )
 		{
 			static::persistIdentity( $response );
-			static::cacheApiSnapshot( 'site_status', $response );
+			// The ACP cache is populated by the authorized controller and scheduled task.
 		}
 
 		return $response;
@@ -2200,7 +2220,7 @@ class Client
 		], $timeoutOverride ?? self::CONNECTION_TEST_TIMEOUT_SECONDS );
 		if ( is_array( $response ) )
 		{
-			static::cacheApiSnapshot( 'forum_stats', $response );
+			static::cacheApiSnapshot( 'forum_stats', array_intersect_key($response, array_flip(['current_month_checks', 'allows', 'blocks'])) );
 		}
 
 		return $response;
@@ -2210,7 +2230,8 @@ class Client
 	protected static function cacheApiSnapshot( string $name, array $payload ): void
 	{
 		$state = static::loadEndpointState();
-		$state[ 'cached_' . $name ] = $payload;
+		unset($state['cached_site_status'], $state['cached_site_status_at']);
+        $state[ 'cached_' . $name ] = $payload;
 		$state[ 'cached_' . $name . '_at' ] = time();
 		static::saveEndpointState( $state );
 	}
@@ -2218,9 +2239,8 @@ class Client
 	/** @return array<string, mixed>|null */
 	public static function cachedSiteStatus(): ?array
 	{
-		$state = static::loadEndpointState();
-		$value = $state['cached_site_status'] ?? NULL;
-		return is_array( $value ) ? $value : NULL;
+		$card = static::adminStatus()->view();
+		return $card['connected'] && !empty($card['status']) ? $card['status'] : NULL;
 	}
 
 	/** @return array<string, mixed>|null */
@@ -4287,7 +4307,7 @@ class Client
 		return in_array( $decision, [ 'allow', 'block' ], TRUE );
 	}
 
-	protected static function refreshPlanCacheIfStale( bool $force ): void
+	protected static function refreshPlanCacheIfStale( bool $force, bool $recordAdmin = FALSE ): void
 	{
 		$state = static::loadEndpointState();
 		$last = (int) ( $state['plan_checked_at'] ?? 0 );
@@ -4296,6 +4316,8 @@ class Client
 			return;
 		}
 		$status = static::siteStatus();
+        if ($recordAdmin && is_array($status)) static::adminStatus()->recordStatus($status);
+        $state = static::loadEndpointState();
 		$state['plan_checked_at'] = time();
 		if ( is_array( $status ) && !empty( $status['plan'] ) )
 		{

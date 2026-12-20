@@ -1,6 +1,10 @@
 # Changelog
 
-## 1.4.5 - Unreleased
+## 1.4.6
+
+- Add the account registration, plan usage, and verified plugin update card to the ACP.
+
+## 1.4.5
 
 - Bound site setup failover while preserving the five-second default and existing administrator override.
 

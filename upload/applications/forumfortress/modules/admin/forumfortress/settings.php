@@ -48,7 +48,7 @@ class settings extends Controller
 
 		if ( $action !== '' )
 		{
-			if ( !in_array( $action, [ 'bootstrap', 'test', 'register', 'attack_on', 'attack_off', 'portal' ], TRUE ) )
+			if ( !in_array( $action, [ 'bootstrap', 'test', 'register', 'attack_on', 'attack_off', 'portal', 'refresh' ], TRUE ) )
 			{
 				Output::i()->error( 'node_error', '2FF100/2', 400, '' );
 				return;
@@ -109,23 +109,21 @@ class settings extends Controller
 					$actionResult = [ 'action' => 'test', 'error' => $e->getMessage() ];
 				}
 			}
-			elseif ( $action === 'register' )
-			{
-				try
-				{
-					$email = trim( (string) SettingsClass::i()->ff_registration_email );
-					$payload = Client::registerSite( $email );
-					if ( !is_array( $payload ) )
-					{
-						throw new \RuntimeException( 'Forum Fortress could not complete registration.' );
-					}
-					$actionResult = [ 'action' => 'register', 'payload' => $payload ];
-				}
-				catch ( Throwable $e )
-				{
-					$actionResult = [ 'action' => 'register', 'error' => $e->getMessage() ];
-				}
-			}
+            elseif ( $action === 'register' )
+            {
+                $email = trim((string) (Request::i()->registration_email ?? ''));
+                $result = Client::adminStatus()->register($email, static function ($address, $account) {
+                    if ($account === 'recovery' && !Client::rebootstrapForRegistration()) return NULL;
+                    return Client::registerSite($address);
+                });
+                Client::adminStatus()->refresh([Client::class, 'siteStatus'], [Client::class, 'pluginRelease'], TRUE);
+                $actionResult = ['action' => 'register', 'error' => $result['error'] ?? NULL];
+            }
+            elseif ( $action === 'refresh' )
+            {
+                Client::adminStatus()->refresh([Client::class, 'siteStatus'], [Client::class, 'pluginRelease'], TRUE);
+                $actionResult = ['action' => 'refresh'];
+            }
 			elseif ( $action === 'attack_on' )
 			{
 				try
@@ -213,9 +211,11 @@ class settings extends Controller
 			'attack_on' => (string) $base->setQueryString( 'ff_action', 'attack_on' ),
 			'attack_off' => (string) $base->setQueryString( 'ff_action', 'attack_off' ),
 			'portal' => (string) $base->setQueryString( 'ff_action', 'portal' ),
+            'refresh' => (string) $base->setQueryString( 'ff_action', 'refresh' ),
 		];
 
 		$portalDirectUrl = '';
+        $card = NULL;
 		$siteStatus = NULL;
 		$forumStats = NULL;
 		$attackModeActive = NULL;
@@ -223,12 +223,13 @@ class settings extends Controller
 		{
 			try
 			{
-				$siteStatus = Client::cachedSiteStatus();
+				$card = Client::adminStatus()->refresh([Client::class, 'siteStatus'], [Client::class, 'pluginRelease']);
+                $siteStatus = Client::cachedSiteStatus();
 				if ( is_array( $siteStatus ) )
 				{
 					$attackModeActive = !empty( $siteStatus['attack_mode_active'] );
 				}
-				$forumStats = Client::cachedForumStats();
+				$forumStats = $siteStatus['stats'] ?? Client::cachedForumStats();
 			}
 			catch ( Throwable $e )
 			{
@@ -255,7 +256,8 @@ class settings extends Controller
 		Output::i()->title = Member::loggedIn()->language()->addToStack( 'forumfortress_acp_title' );
 		$output = $this->renderThemeStyles() . '<div class="ffDashboard">';
 
-		$output .= $this->renderActionsPanel( $links, $portalDirectUrl, $attackModeActive, $actionResult );
+		if (is_array($card) && $card['connected']) $output .= $this->renderAccountCard($card, $links);
+		$output .= $this->renderActionsPanel( $links, $portalDirectUrl, $attackModeActive, $actionResult, is_array($card) && $card['connected'] );
 		$output .= $this->renderSiteStatusPanel( $siteStatus, $forumStats, $endpoint, $lastTestEndpoint );
 		$output .= $this->renderEndpointHealthPanel( $latencyRows );
 		$output .= $this->renderCompatibilityPanel();
@@ -294,7 +296,6 @@ class settings extends Controller
 		$form->add( new Password( 'ff_bootstrap_token', '', FALSE, [ 'htmlAutocomplete' => 'new-password' ] ) );
 		$form->add( new Password( 'ff_api_key', '', FALSE, [ 'htmlAutocomplete' => 'new-password' ] ) );
 		$form->add( new Text( 'ff_site_id', SettingsClass::i()->ff_site_id ) );
-		$form->add( new Email( 'ff_registration_email', SettingsClass::i()->ff_registration_email, FALSE ) );
 
 		if ( $values = $form->values() )
 		{
@@ -331,20 +332,65 @@ class settings extends Controller
 	{
 		return '<style>
 		.ffDashboard{--ff-green:#087443;--ff-green-bright:#159458;--ff-green-soft:rgba(8,116,67,.1);--ff-amber:#b86313;--ff-border:rgba(127,127,127,.24);display:grid;gap:14px}.ffDashboard *{box-sizing:border-box}.ffCard{overflow:hidden;margin:0!important;border:1px solid var(--ff-border);border-radius:10px;background:var(--i-background_1,#fff);box-shadow:0 2px 10px rgba(0,0,0,.05)}.ffHero{border-top:3px solid var(--ff-green)}.ffHeroHeader{display:flex;align-items:center;gap:13px;padding:18px;background:linear-gradient(135deg,var(--ff-green-soft),transparent 62%)}.ffMark{display:grid;flex:0 0 46px;width:46px;height:50px;place-content:center;gap:4px;clip-path:polygon(50% 0,94% 16%,88% 67%,70% 88%,50% 100%,30% 88%,12% 67%,6% 16%);background:linear-gradient(145deg,var(--ff-green-bright),#034f2e);filter:drop-shadow(0 2px 2px rgba(0,0,0,.18))}.ffMark i{display:block;width:25px;height:4px;border-radius:3px;background:#f4f0e5}.ffMark i:nth-child(2){width:20px}.ffMark i:nth-child(3){width:15px}.ffHeroCopy{display:grid;flex:1;gap:2px}.ffHeroCopy strong{font-size:17px}.ffHeroCopy span,.ffSectionHeader span{color:var(--i-color_soft,#6b7480)}.ffPill{padding:5px 10px;border-radius:999px;background:rgba(108,116,128,.12);color:var(--i-color_soft,#6b7480);font-size:12px;font-weight:700}.ffPill.is-connected{background:var(--ff-green-soft);color:var(--ff-green-bright)}.ffActionGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:0 18px 18px}.ffActionGrid form,.ffActionGrid .ipsButton{display:flex;width:100%;margin:0!important}.ffActionGrid .ipsButton{align-items:center;justify-content:center;min-height:42px;font-weight:600}.ffPortalButton{background:var(--ff-green)!important;border-color:var(--ff-green)!important}.ffSectionHeader{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 16px;border-bottom:1px solid var(--ff-border)}.ffSectionHeader>div{display:grid;gap:2px}.ffDashboard .ipsData__item{padding:12px 16px}.ffDashboard .ipsTable{margin:0}.ffDashboard .ipsForm{margin:0}.ffDashboard .ipsForm .ipsForm__content{padding:16px}@media(max-width:700px){.ffHeroHeader{align-items:flex-start}.ffPill{margin-left:auto}.ffActionGrid{grid-template-columns:1fr}}
+
+.ffDashboard { min-width: 0; }
+.ffDashboard .ffHeroHeader, .ffDashboard .ffSectionHeader { flex-wrap: wrap; gap: 8px 14px; }
+.ffDashboard .ffHeroCopy { min-width: 0; overflow-wrap: anywhere; }
+.ffDashboard .ffMetric strong { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
+.ffDashboard .ffAccountCard .ffSectionHeader { padding: 16px; }
+.ffDashboard .ffAccountState { display: inline-block; padding: 5px 10px; border-radius: 20px; background: rgba(127,127,127,.13); color: inherit; font-size: 12px; font-weight: 700; line-height: 1.4; }
+.ffDashboard .ffAccountState[data-state="active"] { color: #08663b; background: #e3f4e9; }
+.ffDashboard .ffAccountState[data-state="limited"] { color: #754603; background: #fff0d1; }
+.ffDashboard .ffAccountBody { display: grid; gap: 12px; padding: 16px; min-width: 0; font-size: 14px; }
+.ffDashboard .ffAccountBody p { margin: 0; line-height: 1.5; color: inherit; max-width: 75ch; overflow-wrap: anywhere; }
+.ffDashboard .ffAccountWarning { padding: 10px 12px; border-left: 3px solid #b86313; background: rgba(184,99,19,.10); border-radius: 4px; }
+.ffDashboard .ffAccountActions { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; max-width: 850px; }
+.ffDashboard .ffAccountForm { display: flex; align-items: flex-end; flex: 1 1 360px; min-width: 0; flex-wrap: wrap; gap: 10px; margin: 0; }
+.ffDashboard .ffEmailField { display: grid; flex: 1 1 190px; gap: 6px; min-width: 0; margin: 0; }
+.ffDashboard .ffEmailField label { font-weight: 600; line-height: 1.35; }
+.ffDashboard .ffEmailField input[type=email] { display: block; width: 100%; min-width: 0; max-width: 100%; min-height: 42px; box-sizing: border-box; padding: 9px 11px; border: 1px solid var(--i-color_soft,#8b99a5); border-radius: 6px; font: inherit; font-size: 16px; background: var(--i-background_1,#fff); color: inherit; margin: 0; }
+.ffDashboard .ffEmailField input:focus-visible { outline: 2px solid #087443; outline-offset: 2px; }
+.ffDashboard .ffAccountActions > form { margin: 0; }
+.ffDashboard .ffAccountActions .ffButton { display: inline-flex !important; width: auto !important; max-width: 100%; min-height: 42px; padding: 8px 14px !important; font-size: 14px; align-items: center; justify-content: center; margin: 0 !important; white-space: normal; line-height: 1.3; }
+.ffDashboard .ffAccountActions .ffButton:disabled { opacity: .55; cursor: not-allowed; }
+.ffDashboard .ffAccountCard .ffStatusGrid { border-top: 1px solid var(--ff-border); }
+.ffDashboard .ffAccountCard .ffMetric { align-content: start; min-width: 0; }
+.ffDashboard .ffVersion { padding: 0 16px 14px; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .ffDashboard .ffAccountBody, .ffDashboard .ffAccountCard .ffSectionHeader { padding: 12px; }
+  .ffDashboard .ffAccountActions, .ffDashboard .ffAccountForm { display: grid; width: 100%; grid-template-columns: minmax(0,1fr); }
+  .ffDashboard .ffAccountActions .ffButton { width: 100% !important; }
+  .ffDashboard .ffAccountCard .ffMetric { grid-template-columns: minmax(0,1fr) minmax(0,1.2fr); align-items: start; gap: 8px; padding: 11px 12px; }
+  .ffDashboard .ffAccountCard .ffMetric:last-child { border-bottom: 0; }
+  .ffDashboard .ffHeroHeader { padding: 14px; }
+  .ffDashboard .ffActionGrid { padding: 0 14px 14px; }
+}
+
+.ffDashboard .ffAccountActions .ipsButton { border-radius: 6px; }
+.ffDashboard .ffAccountPortal { max-width: 380px; }
+.ffDashboard .ffAccountPortal form, .ffDashboard .ffAccountPortal .ipsButton { display: flex !important; width: 100%; min-height: 42px; align-items: center; justify-content: center; }
+.ffDashboard .ffAccountCard .ffStatusGrid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.ffDashboard .ffAccountCard .ffMetric { display: grid; gap: 5px; padding: 13px 16px; border-bottom: 1px solid var(--ff-border); }
+.ffDashboard .ffAccountCard .ffMetric:nth-child(odd) { border-right: 1px solid var(--ff-border); }
+.ffDashboard .ffAccountCard .ffMetric span { color: var(--i-color_soft,#6b7480); font-size: 12px; }
+@media(max-width:600px) {
+  .ffDashboard .ffAccountCard .ffStatusGrid { grid-template-columns: 1fr; }
+  .ffDashboard .ffAccountCard .ffMetric { grid-template-columns: minmax(0,1fr) minmax(0,1.2fr); border-right: 0 !important; }
+}
 		</style>';
 	}
 
-	protected function renderActionsPanel( array $links, string $portalDirectUrl, ?bool $attackModeActive, ?array $actionResult ): string
+	protected function renderActionsPanel( array $links, string $portalDirectUrl, ?bool $attackModeActive, ?array $actionResult, bool $portalInAccount ): string
 	{
 		$lang = Member::loggedIn()->language();
 		$connected = trim( (string) SettingsClass::i()->ff_site_id ) !== '' && Client::apiKey() !== '';
 		$panel = '<section class="ipsBox ffCard ffHero"><div class="ffHeroHeader"><div class="ffMark" aria-hidden="true"><i></i><i></i><i></i></div><div class="ffHeroCopy"><strong>Forum Fortress</strong><span>' . $lang->addToStack( 'ff_action_help' ) . '</span></div><span class="ffPill' . ( $connected ? ' is-connected' : '' ) . '">' . ( $connected ? 'Connected' : 'Configured' ) . '</span></div>';
 		$panel .= '<div class="ffActionGrid">';
-		if ( $portalDirectUrl !== '' )
+		if ( !$portalInAccount && $portalDirectUrl !== '' )
 		{
 			$panel .= $this->renderActionForm( $portalDirectUrl, 'ff_action_portal', TRUE, TRUE );
 		}
-		else
+		elseif ( !$portalInAccount )
 		{
 			$panel .= '<span class="ipsButton ipsButton--secondary" aria-disabled="true" style="opacity:.55;" title="' . htmlspecialchars( $lang->addToStack( 'ff_portal_unavailable' ) ) . '">' . $lang->addToStack( 'ff_action_portal' ) . '</span>';
 		}
@@ -361,7 +407,6 @@ class settings extends Controller
 		}
 		$panel .= $this->renderActionForm( $links['test'], 'ff_action_test', TRUE );
 		$panel .= $this->renderActionForm( $links['bootstrap'], 'ff_action_bootstrap' );
-		$panel .= $this->renderActionForm( $links['register'], 'ff_action_register' );
 		$panel .= '</div><p class="i-color_soft" style="padding:0 18px 16px;margin:0;">' . $lang->addToStack( 'ff_attack_mode_status' ) . ': <strong>';
 		if ( $attackModeActive === NULL )
 		{
@@ -385,12 +430,32 @@ class settings extends Controller
 	{
 		$class = $primary ? 'ipsButton--primary' : 'ipsButton--secondary';
 		if ( $newWindow ) $class .= ' ffPortalButton';
-		$target = $newWindow ? ' target="_blank"' : '';
+		$target = $newWindow ? ' target="_blank" rel="noopener noreferrer"' : '';
 		return '<form method="post" action="' . htmlspecialchars( $url ) . '"' . $target . ' style="display:inline;margin:0;">'
 			. '<button type="submit" class="ipsButton ' . $class . '">'
 			. Member::loggedIn()->language()->addToStack( $languageKey )
 			. '</button></form>';
 	}
+
+    protected function renderAccountCard(array $card, array $links): string
+    {
+        $panel = '<section class="ipsBox ffCard ffAccountCard"><div class="ffSectionHeader"><strong>Account and protection</strong><span class="ffAccountState" data-state="' . ($card['active'] ? 'active' : ($card['limited'] ? 'limited' : 'attention')) . '">' . ($card['active'] ? 'Protection active' : ($card['limited'] ? 'Protection limited' : 'Protection needs attention')) . '</span></div><div class="ffAccountBody">';
+        $panel .= '<div class="ffAccountPortal">' . $this->renderActionForm($links['portal'], 'ff_action_portal', TRUE, TRUE) . '</div>';
+        foreach (\ForumFortressAdminStatus::warnings($card) as $warning) $panel .= '<p class="ffAccountWarning">' . htmlspecialchars($warning) . '</p>';
+        if ($card['account'] === 'anonymous' && $card['active']) $panel .= '<p>Link your email so you can sign in to Forum Fortress directly. Your forum is already protected.</p><p>Registration is recommended and free. In the portal, you can review the reasons and details behind checks and report incorrect decisions. You can register without upgrading.</p>';
+        elseif ($card['account'] === 'pending') $panel .= '<p><strong>Check your email to finish registration.</strong> After confirming, refresh this page. To resend, enter the same email address again.</p>';
+        elseif ($card['account'] === 'recovery') $panel .= '<p>Confirm the email address to recover your Forum Fortress account.</p>';
+        elseif ($card['account'] === 'linked') $panel .= '<p><strong>Account linked</strong></p>';
+        elseif ($card['account'] === 'unknown') $panel .= '<p>Account verification status is unavailable. Open the portal for account details.</p>';
+        $panel .= '<div class="ffAccountActions">';
+        if (in_array($card['account'], ['anonymous', 'pending', 'recovery'], TRUE)) {
+            $panel .= '<form class="ffAccountForm" method="post" action="' . htmlspecialchars($links['register']) . '"><div class="ffEmailField"><label for="ff_registration_email">Email address</label><input name="registration_email" id="ff_registration_email" type="email" maxlength="254" autocomplete="email" required></div><button type="submit" class="ipsButton ipsButton--primary ffButton"' . ($card['registrationAllowed'] ? '' : ' disabled') . '>' . ($card['account'] === 'pending' ? 'Resend confirmation' : ($card['account'] === 'recovery' ? 'Re-register' : 'Register free')) . '</button></form>';
+        }
+        $panel .= '<form method="post" action="' . htmlspecialchars($links['refresh']) . '"><button type="submit" class="ipsButton ipsButton--secondary ffButton">' . ($card['account'] === 'pending' ? 'I’ve confirmed — refresh' : 'Refresh status') . '</button></form></div></div><div class="ffStatusGrid">';
+        foreach (\ForumFortressAdminStatus::labels($card) as $label => $value) $panel .= '<div class="ffMetric"><span>' . htmlspecialchars($label) . '</span><strong>' . htmlspecialchars($value) . '</strong></div>';
+        if (!empty($card['release']['url'])) $panel .= '<div class="ffMetric"><a href="' . htmlspecialchars($card['release']['url']) . '" target="_blank" rel="noopener noreferrer">Download plugin update</a></div>';
+        return $panel . '</div></section>';
+    }
 
 	protected function renderSiteStatusPanel( ?array $siteStatus, ?array $forumStats, array $endpoint, string $lastTestEndpoint ): string
 	{
@@ -484,7 +549,7 @@ class settings extends Controller
 			{
 				'bootstrap' => 'Bootstrap completed successfully.',
 				'test' => 'Connection test completed.',
-				'register' => 'Registration completed successfully.',
+				'register' => 'Registration request processed. Check the account status for the next step.',
 				'attack_on' => 'Attack mode enabled.',
 				'attack_off' => 'Attack mode ended.',
 				default => 'Action completed successfully.',
