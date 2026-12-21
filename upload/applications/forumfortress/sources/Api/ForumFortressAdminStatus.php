@@ -293,9 +293,10 @@ final class ForumFortressAdminStatus
         }
         $usage = (isset($status['plan_enforcement']) ? $status['plan_enforcement'] : []);
         $attack = !$stale && (isset($status['attack_mode_active']) ? $status['attack_mode_active'] : (isset($status['attack_mode']['enabled']) ? $status['attack_mode']['enabled'] : false)) === true;
-        $limited = (isset($usage['limit_reached']) ? $usage['limit_reached'] : null) === true && !$attack;
-        $active = $this->connected && !$stale && !empty($status['plan']) && strpos((string) (isset($status['key_type']) ? $status['key_type'] : ''), 'offline') !== 0
-            && (isset($status['key_type']) ? $status['key_type'] : '') !== 'recovery' && ((isset($usage['limit_reached']) ? $usage['limit_reached'] : null) === false || $attack);
+        $confirmed = $this->connected && !$stale && !empty($status['plan']) && strpos((string) (isset($status['key_type']) ? $status['key_type'] : ''), 'offline') !== 0
+            && (isset($status['key_type']) ? $status['key_type'] : '') !== 'recovery';
+        $limited = $confirmed && (isset($usage['limit_reached']) ? $usage['limit_reached'] : null) === true && !$attack;
+        $active = $confirmed && ((isset($usage['limit_reached']) ? $usage['limit_reached'] : null) === false || $attack);
         $release = (isset($state['release_version']) ? $state['release_version'] : '') === $this->version ? (isset($state['release']) ? $state['release'] : []) : [];
         $releaseAt = (int) (isset($state['release_at']) ? $state['release_at'] : 0);
         if (!$releaseAt || $now - $releaseAt >= self::RELEASE_TTL) {
@@ -310,6 +311,16 @@ final class ForumFortressAdminStatus
             'checkedAt' => !empty($state['status_at']) ? gmdate('j M Y, H:i', (int) $state['status_at']) . ' UTC' : null,
             'release' => $release, 'installedVersion' => $this->version,
         ];
+    }
+
+    /** The protection summary uses the same verified state as the account card. */
+    public static function protectionLabel($enabled, array $card)
+    {
+        if (!$enabled) return 'Disabled';
+        if (!$card['connected']) return 'Setup required';
+        if ($card['active']) return 'Active';
+        if ($card['limited']) return 'Limited';
+        return 'Needs check';
     }
 
     /** Labels shared by native dashboards. Values are escaped by the platform renderer. */

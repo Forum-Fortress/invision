@@ -55,7 +55,7 @@ if ( !defined( '\IPS\SUITE_UNIQUE_KEY' ) )
 class Client
 {
 	public const PLATFORM = 'invision';
-	public const PLUGIN_VERSION = '1.4.6';
+	public const PLUGIN_VERSION = '1.4.7';
 	public const CONTROL_PLANE_BASE_URL = 'https://api.ffapi.net';
 	/** Minimum seconds between full hourly sync runs (task + HTTP traffic share this gate). */
 	protected const HOURLY_SYNC_MIN_INTERVAL = 540;

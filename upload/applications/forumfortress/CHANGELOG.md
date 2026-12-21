@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.7
+
+- Show confirmed protection consistently in the admin dashboard, including disabled, unconnected, limited and stale states.
+
 ## 1.4.6
 
 - Add the account registration, plan usage, and verified plugin update card to the ACP.

@@ -257,7 +257,7 @@ class settings extends Controller
 		$output = $this->renderThemeStyles() . '<div class="ffDashboard">';
 
 		if (is_array($card) && $card['connected']) $output .= $this->renderAccountCard($card, $links);
-		$output .= $this->renderActionsPanel( $links, $portalDirectUrl, $attackModeActive, $actionResult, is_array($card) && $card['connected'] );
+		$output .= $this->renderActionsPanel( $links, $portalDirectUrl, $attackModeActive, $actionResult, $card );
 		$output .= $this->renderSiteStatusPanel( $siteStatus, $forumStats, $endpoint, $lastTestEndpoint );
 		$output .= $this->renderEndpointHealthPanel( $latencyRows );
 		$output .= $this->renderCompatibilityPanel();
@@ -380,11 +380,14 @@ class settings extends Controller
 		</style>';
 	}
 
-	protected function renderActionsPanel( array $links, string $portalDirectUrl, ?bool $attackModeActive, ?array $actionResult, bool $portalInAccount ): string
+	protected function renderActionsPanel( array $links, string $portalDirectUrl, ?bool $attackModeActive, ?array $actionResult, ?array $card ): string
 	{
 		$lang = Member::loggedIn()->language();
-		$connected = trim( (string) SettingsClass::i()->ff_site_id ) !== '' && Client::apiKey() !== '';
-		$panel = '<section class="ipsBox ffCard ffHero"><div class="ffHeroHeader"><div class="ffMark" aria-hidden="true"><i></i><i></i><i></i></div><div class="ffHeroCopy"><strong>Forum Fortress</strong><span>' . $lang->addToStack( 'ff_action_help' ) . '</span></div><span class="ffPill' . ( $connected ? ' is-connected' : '' ) . '">' . ( $connected ? 'Connected' : 'Configured' ) . '</span></div>';
+		$portalInAccount = !empty($card['connected']);
+        $active = !empty($card['active']);
+        $protection = !Client::isEnabled() ? 'Disabled' : ($card !== NULL
+            ? \ForumFortressAdminStatus::protectionLabel(TRUE, $card) : 'Needs check');
+		$panel = '<section class="ipsBox ffCard ffHero"><div class="ffHeroHeader"><div class="ffMark" aria-hidden="true"><i></i><i></i><i></i></div><div class="ffHeroCopy"><strong>Forum Fortress</strong><span>' . $lang->addToStack( 'ff_action_help' ) . '</span></div><span class="ffPill' . ( $active ? ' is-connected' : '' ) . '">' . $protection . '</span></div>';
 		$panel .= '<div class="ffActionGrid">';
 		if ( !$portalInAccount && $portalDirectUrl !== '' )
 		{
